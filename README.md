@@ -40,6 +40,7 @@
 - 尽量继承原低模材质和图层。
 - 失败时不替换低模，并在任务目录写入报告。
 - 如果 job 仍写出 `auto_align=true` 或缺少 `tool_version=1.1.0_manual_align`，后台会直接拒绝执行，提示关闭旧工具窗口并重新打开新版面板。
+- 当前正式通道仍是 `RunProcess(blender.exe --python project_low_to_high_blender.py ...)`；这不是漏接底座，而是阶段 1 的明确选择。
 
 ## 中转目录
 
@@ -54,6 +55,38 @@ temp/job_yyyyMMdd_HHmmss/
   report.json
   blender_stdout.txt
 ```
+
+## 与 Blender 底座的关系
+
+- 现在还没有正式接入 `Blender后台处理插件底座`。
+- 当前工具的 Max 侧成本主要在导出 FBX、导回 Max、恢复 transform、继承材质和图层；即使未来接入底座，这部分仍保留在本工具内。
+- 目前优先级是先稳住 `1.1.0_manual_align` 真机链路，因此暂不改正式执行通道。
+- 后续推荐的迁移顺序：
+  1. 先保持当前直调链路完成实机验证。
+  2. 再把 Blender 核心处理迁成底座任务 `model_project_low_to_high`。
+  3. 最后视任务扩展情况补 Max 侧轻量桥接层，统一调 `scripts/run_task.ps1` 和 `outputs/<job_id>/result.json`。
+
+## 预留的底座任务接口
+
+后续如果迁入底座，任务最小入参继续沿用当前语义：
+
+- `high_model`
+- `low_model`
+- `output_model`
+- `projection_mode`
+- `offset`
+- `project_limit`
+- `tool_version`
+- `auto_align=false`
+
+预期结果需要至少覆盖：
+
+- `ok`
+- `tool_version`
+- `manual_aligned_in_max`
+- `alignment.enabled`
+- 最终输出路径
+- 错误信息和 traceback
 
 ## 限制
 
