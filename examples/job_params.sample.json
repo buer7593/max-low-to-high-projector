@@ -1,0 +1,12 @@
+{
+  "high_model": "G:/Wrok/提效工具目录/Max低模匹配高模工具/examples/high_source.fbx",
+  "low_model": "G:/Wrok/提效工具目录/Max低模匹配高模工具/examples/low_template.fbx",
+  "output_model": "G:/Wrok/提效工具目录/Max低模匹配高模工具/temp/sample_job/low_projected.fbx",
+  "report_path": "G:/Wrok/提效工具目录/Max低模匹配高模工具/temp/sample_job/report.json",
+  "tool_version": "1.1.0_manual_align",
+  "projection_mode": "nearest",
+  "offset": 0.0,
+  "project_limit": 0.0,
+  "auto_align": false,
+  "apply_modifier": true
+}
