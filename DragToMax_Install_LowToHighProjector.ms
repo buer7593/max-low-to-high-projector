@@ -305,6 +305,7 @@ fn XxLHP_RunProjection blenderPath projectionMode offset projectLimit =
     local params = XxLHP_BuildParams highPath lowPath outputPath reportPath projectionMode offset projectLimit true
     XxLHP_WriteText paramsPath params
 
+    -- 阶段 1 先保留本工具内部直调 Blender，等手动对齐版稳定后再评估迁入统一底座任务。
     local arguments = "--factory-startup -b --python " + XxLHP_Quote scriptPath + " -- --params " + XxLHP_Quote paramsPath
     local exitCode = XxLHP_RunProcess blenderPath arguments root logPath
     if exitCode != 0 or not (doesFileExist outputPath) do
