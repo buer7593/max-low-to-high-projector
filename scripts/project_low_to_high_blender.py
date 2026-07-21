@@ -8,7 +8,7 @@ from pathlib import Path
 
 from mathutils import Matrix, Vector
 
-EXPECTED_TOOL_VERSION = "1.1.0_manual_align"
+EXPECTED_TOOL_VERSION = "1.1.1_loader_repair"
 
 
 def load_params(path: Path) -> dict:

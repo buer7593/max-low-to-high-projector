@@ -26,7 +26,7 @@ class ValidateJobTests(unittest.TestCase):
             "low_model": str(self.low_model),
             "output_model": str(self.root / "low_projected.fbx"),
             "report_path": str(self.root / "report.json"),
-            "tool_version": "1.1.0_manual_align",
+            "tool_version": "1.1.1_loader_repair",
             "projection_mode": "nearest",
             "offset": 0.0,
             "project_limit": 0.0,

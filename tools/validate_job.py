@@ -15,7 +15,7 @@ REQUIRED_KEYS = {
     "auto_align",
 }
 
-EXPECTED_TOOL_VERSION = "1.1.0_manual_align"
+EXPECTED_TOOL_VERSION = "1.1.1_loader_repair"
 
 
 def validate_job(path: Path) -> dict[str, object]:
