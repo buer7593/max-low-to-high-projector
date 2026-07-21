@@ -8,7 +8,7 @@ from pathlib import Path
 
 from mathutils import Matrix, Vector
 
-EXPECTED_TOOL_VERSION = "1.2.0_max_native"
+EXPECTED_TOOL_VERSION = "1.2.0_blender_backend"
 
 
 def load_params(path: Path) -> dict:
