@@ -3,7 +3,7 @@
   "low_model": "G:/Wrok/提效工具目录/Max低模匹配高模工具/examples/low_template.fbx",
   "output_model": "G:/Wrok/提效工具目录/Max低模匹配高模工具/temp/sample_job/low_projected.fbx",
   "report_path": "G:/Wrok/提效工具目录/Max低模匹配高模工具/temp/sample_job/report.json",
-  "tool_version": "1.1.1_loader_repair",
+  "tool_version": "1.2.0_max_native",
   "projection_mode": "nearest",
   "offset": 0.0,
   "project_limit": 0.0,

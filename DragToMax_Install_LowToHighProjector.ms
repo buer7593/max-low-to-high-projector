@@ -1,29 +1,33 @@
 ﻿/*
-Max Low To High Projector - 3ds Max entry, Blender projection backend.
+Max Low To High Projector - native 3ds Max projection backend.
 
 Usage:
 1. In 3ds Max: Scripting > Run Script... > choose this file.
 2. Or drag this file into 3ds Max.
 3. Add toolbar button from category: XxTools, command: 低模匹配高模.
 
-High model is read-only. Low model is exported to Blender, projected onto the
-high model, imported back as a new result, and the original low model is hidden.
+High model is read-only. A copy of the low model is projected with
+MeshProjIntersect, shape-preserved with Laplacian iterations, and the original
+low model is hidden only after a successful result is created.
 */
 
 global XxLHP_ShowDialog
 global XxLHP_RuntimePath
 global XxLHP_Version
+global XxLHP_NativeSafetyVersion
+global XxLHP_SilentRun
 global XxLHP_HighNode
 global XxLHP_LowNode
 global XxLHP_LastJobDir
-global XxLHP_ConfigPath
 global XxLHP_SilentInstall
 
-XxLHP_Version = "1.1.1_loader_repair"
+XxLHP_Version = "1.2.0_max_native"
+XxLHP_NativeSafetyVersion = "auto_limit_quality_v1"
 XxLHP_HighNode = undefined
 XxLHP_LowNode = undefined
 XxLHP_LastJobDir = undefined
 if XxLHP_SilentInstall == undefined do XxLHP_SilentInstall = false
+if XxLHP_SilentRun == undefined do XxLHP_SilentRun = false
 
 fn XxLHP_Log msg =
 (
@@ -258,7 +262,8 @@ fn XxLHP_OpenPath path =
     if path != undefined and doesFileExist path do shellLaunch "explorer.exe" (XxLHP_Quote path)
 )
 
-fn XxLHP_RunProjection blenderPath projectionMode offset projectLimit =
+-- 旧 Blender 路径只保留为内部兼容参考，不再由正式面板调用。
+fn XxLHP_RunLegacyBlenderProjection blenderPath projectionMode offset projectLimit =
 (
     if not (XxLHP_IsGeometryNode XxLHP_HighNode) do
     (
@@ -322,7 +327,7 @@ fn XxLHP_RunProjection blenderPath projectionMode offset projectLimit =
     local params = XxLHP_BuildParams highPath lowPath outputPath reportPath projectionMode offset projectLimit true
     XxLHP_WriteText paramsPath params
 
-    -- 阶段 1 先保留本工具内部直调 Blender，等手动对齐版稳定后再评估迁入统一底座任务。
+    -- 兼容路径：仅在人工排障或旧结果对照时手动调用。
     local arguments = "--factory-startup -b --python " + XxLHP_Quote scriptPath + " -- --params " + XxLHP_Quote paramsPath
     local exitCode = XxLHP_RunProcess blenderPath arguments root logPath
     if exitCode != 0 or not (doesFileExist outputPath) do
@@ -357,29 +362,466 @@ fn XxLHP_RunProjection blenderPath projectionMode offset projectLimit =
     summary
 )
 
+fn XxLHP_Clamp value minValue maxValue =
+(
+    if value < minValue then minValue else if value > maxValue then maxValue else value
+)
+
+fn XxLHP_TriangleNormal a b c =
+(
+    local value = cross (b - a) (c - a)
+    if (length value) > 0.0000001 then normalize value else [0,0,0]
+)
+
+fn XxLHP_GetWorldPositions meshValue nodeTransform =
+(
+    for vertexIndex = 1 to meshValue.numverts collect ((getVert meshValue vertexIndex) * nodeTransform)
+)
+
+fn XxLHP_GetVertexNormals meshValue worldPositions =
+(
+    local normals = for vertexIndex = 1 to meshValue.numverts collect [0,0,0]
+    for faceIndex = 1 to meshValue.numfaces do
+    (
+        local face = getFace meshValue faceIndex
+        local a = face.x as integer
+        local b = face.y as integer
+        local c = face.z as integer
+        local weightedNormal = cross (worldPositions[b] - worldPositions[a]) (worldPositions[c] - worldPositions[a])
+        normals[a] += weightedNormal
+        normals[b] += weightedNormal
+        normals[c] += weightedNormal
+    )
+    for vertexIndex = 1 to normals.count do
+    (
+        if (length normals[vertexIndex]) > 0.0000001 then
+            normals[vertexIndex] = normalize normals[vertexIndex]
+        else
+            normals[vertexIndex] = [0,0,0]
+    )
+    normals
+)
+
+fn XxLHP_BuildAdjacency meshValue =
+(
+    local adjacency = for vertexIndex = 1 to meshValue.numverts collect #()
+    for faceIndex = 1 to meshValue.numfaces do
+    (
+        local face = getFace meshValue faceIndex
+        local a = face.x as integer
+        local b = face.y as integer
+        local c = face.z as integer
+        appendIfUnique adjacency[a] b
+        appendIfUnique adjacency[a] c
+        appendIfUnique adjacency[b] a
+        appendIfUnique adjacency[b] c
+        appendIfUnique adjacency[c] a
+        appendIfUnique adjacency[c] b
+    )
+    adjacency
+)
+
+fn XxLHP_GetBoundaryVertices meshValue =
+(
+    local openEdges = meshop.getOpenEdges meshValue
+    meshop.getVertsUsingEdge meshValue openEdges
+)
+
+fn XxLHP_GetHitFaceNormal highMesh highTransform faceIndex sourcePoint hitPoint =
+(
+    if faceIndex < 0 or faceIndex >= highMesh.numfaces then return [0,0,0]
+    local face = getFace highMesh (faceIndex + 1)
+    local a = (getVert highMesh (face.x as integer)) * highTransform
+    local b = (getVert highMesh (face.y as integer)) * highTransform
+    local c = (getVert highMesh (face.z as integer)) * highTransform
+    local faceNormal = XxLHP_TriangleNormal a b c
+    -- 将法线朝向源点，偏移的正方向始终远离高模表面。
+    if (dot faceNormal (sourcePoint - hitPoint)) < 0 do faceNormal = -faceNormal
+    faceNormal
+)
+
+fn XxLHP_FindClosestFace ops point direction:undefined =
+(
+    local found = false
+    if direction == undefined then
+        found = ops.ClosestFace point doubleSided:true
+    else if (length direction) > 0.0000001 then
+        found = ops.ClosestFace point dir:(normalize direction) doubleSided:true
+
+    if found then
+        #(true, ops.GetHitPos(), ops.GetHitDist(), ops.GetHitFace(), ops.GetHitBackfacing())
+    else
+        #(false, undefined, 0.0, -1, false)
+)
+
+fn XxLHP_FindProjectionHit ops point vertexNormal projectionMode =
+(
+    case projectionMode of
+    (
+        "normal_both":
+        (
+            if (length vertexNormal) <= 0.0000001 then return XxLHP_FindClosestFace ops point
+            local frontHit = XxLHP_FindClosestFace ops point direction:vertexNormal
+            local backHit = XxLHP_FindClosestFace ops point direction:(-vertexNormal)
+            if frontHit[1] and backHit[1] then
+                (if frontHit[3] <= backHit[3] then frontHit else backHit)
+            else if frontHit[1] then frontHit else backHit
+        )
+        "positive_z": XxLHP_FindClosestFace ops point direction:[0,0,1]
+        "negative_z": XxLHP_FindClosestFace ops point direction:[0,0,-1]
+        default: XxLHP_FindClosestFace ops point
+    )
+)
+
+fn XxLHP_ApplyLaplacianShape originalPositions projectedPositions adjacency movableVertices shapeWeight iterations =
+(
+    local weight = XxLHP_Clamp shapeWeight 0.0 1.0
+    local current = for position in projectedPositions collect position
+    if weight <= 0.0 or iterations <= 0 then return current
+
+    for iteration = 1 to iterations do
+    (
+        local nextPositions = for position in current collect position
+        for vertexIndex = 1 to current.count where movableVertices[vertexIndex] do
+        (
+            local neighbors = adjacency[vertexIndex]
+            if neighbors.count > 0 do
+            (
+                local currentAverage = [0,0,0]
+                local originalAverage = [0,0,0]
+                for neighborIndex in neighbors do
+                (
+                    currentAverage += current[neighborIndex]
+                    originalAverage += originalPositions[neighborIndex]
+                )
+                currentAverage /= neighbors.count
+                originalAverage /= neighbors.count
+                local differential = originalPositions[vertexIndex] - originalAverage
+                local shapePosition = currentAverage + differential
+                nextPositions[vertexIndex] = (projectedPositions[vertexIndex] * (1.0 - weight)) + (shapePosition * weight)
+            )
+        )
+        current = nextPositions
+    )
+    current
+)
+
+fn XxLHP_CountFlippedFaces meshValue originalPositions finalPositions =
+(
+    local flipped = 0
+    for faceIndex = 1 to meshValue.numfaces do
+    (
+        local face = getFace meshValue faceIndex
+        local a = face.x as integer
+        local b = face.y as integer
+        local c = face.z as integer
+        local originalNormal = XxLHP_TriangleNormal originalPositions[a] originalPositions[b] originalPositions[c]
+        local finalNormal = XxLHP_TriangleNormal finalPositions[a] finalPositions[b] finalPositions[c]
+        if (length originalNormal) > 0.0 and (length finalNormal) > 0.0 and (dot originalNormal finalNormal) < 0.0 do flipped += 1
+    )
+    flipped
+)
+
+fn XxLHP_GetAverageEdgeLength meshValue positions =
+(
+    local totalLength = 0.0
+    local sampleCount = 0
+    for faceIndex = 1 to meshValue.numfaces do
+    (
+        local face = getFace meshValue faceIndex
+        local a = face.x as integer
+        local b = face.y as integer
+        local c = face.z as integer
+        totalLength += distance positions[a] positions[b]
+        totalLength += distance positions[b] positions[c]
+        totalLength += distance positions[c] positions[a]
+        sampleCount += 3
+    )
+    if sampleCount > 0 then totalLength / sampleCount else 0.0
+)
+
+fn XxLHP_GetQualityMetrics meshValue originalPositions finalPositions =
+(
+    local collapsedFaces = 0
+    local extremeEdges = 0
+    local edgeSamples = 0
+    local edgeRatioSum = 0.0
+    for faceIndex = 1 to meshValue.numfaces do
+    (
+        local face = getFace meshValue faceIndex
+        local ids = #(face.x as integer, face.y as integer, face.z as integer)
+        local oldArea = (length (cross (originalPositions[ids[2]] - originalPositions[ids[1]]) (originalPositions[ids[3]] - originalPositions[ids[1]]))) * 0.5
+        local newArea = (length (cross (finalPositions[ids[2]] - finalPositions[ids[1]]) (finalPositions[ids[3]] - finalPositions[ids[1]]))) * 0.5
+        if oldArea > 0.0000001 and (newArea / oldArea) < 0.05 do collapsedFaces += 1
+
+        local edgePairs = #(#(ids[1], ids[2]), #(ids[2], ids[3]), #(ids[3], ids[1]))
+        for edgePair in edgePairs do
+        (
+            local oldLength = distance originalPositions[edgePair[1]] originalPositions[edgePair[2]]
+            if oldLength > 0.0000001 do
+            (
+                local ratio = (distance finalPositions[edgePair[1]] finalPositions[edgePair[2]]) / oldLength
+                edgeRatioSum += ratio
+                edgeSamples += 1
+                if ratio > 4.0 or ratio < 0.25 do extremeEdges += 1
+            )
+        )
+    )
+    #(collapsedFaces, extremeEdges, edgeSamples, (if edgeSamples > 0 then edgeRatioSum / edgeSamples else 1.0))
+)
+
+fn XxLHP_BoolText value = if value then "true" else "false"
+
+fn XxLHP_BuildNativeParams projectionMode offset projectLimit normalAngle lockBoundary preserveShape shapeWeight iterations =
+(
+    local text = "{\n"
+    text += "  \"tool_version\": \"" + XxLHP_Version + "\",\n"
+    text += "  \"backend\": \"max_native_meshprojintersect\",\n"
+    text += "  \"projection_mode\": \"" + projectionMode + "\",\n"
+    text += "  \"offset\": " + (offset as string) + ",\n"
+    text += "  \"project_limit\": " + (projectLimit as string) + ",\n"
+    text += "  \"normal_angle_limit\": " + (normalAngle as string) + ",\n"
+    text += "  \"lock_boundary\": " + (XxLHP_BoolText lockBoundary) + ",\n"
+    text += "  \"shape_preserve\": " + (XxLHP_BoolText preserveShape) + ",\n"
+    text += "  \"shape_weight\": " + (shapeWeight as string) + ",\n"
+    text += "  \"shape_iterations\": " + (iterations as string) + ",\n"
+    text += "  \"auto_align\": false\n"
+    text += "}\n"
+    text
+)
+
+fn XxLHP_BuildNativeReport okValue resultName vertexCount faceCount matchedCount movedCount boundaryCount noHitCount distanceRejectCount normalRejectCount normalFlipCount collapsedCount extremeEdgeCount averageEdgeRatio effectiveLimit elapsedMs errorText =
+(
+    local text = "{\n"
+    text += "  \"ok\": " + (XxLHP_BoolText okValue) + ",\n"
+    text += "  \"tool_version\": \"" + XxLHP_Version + "\",\n"
+    text += "  \"backend\": \"max_native_meshprojintersect\",\n"
+    text += "  \"manual_aligned_in_max\": true,\n"
+    text += "  \"alignment\": {\"enabled\": false},\n"
+    text += "  \"result_name\": \"" + (XxLHP_JsonEscape resultName) + "\",\n"
+    text += "  \"vertex_count\": " + (vertexCount as string) + ",\n"
+    text += "  \"triangle_count\": " + (faceCount as string) + ",\n"
+    text += "  \"matched_vertices\": " + (matchedCount as string) + ",\n"
+    text += "  \"moved_vertices\": " + (movedCount as string) + ",\n"
+    text += "  \"locked_boundary_vertices\": " + (boundaryCount as string) + ",\n"
+    text += "  \"no_hit_vertices\": " + (noHitCount as string) + ",\n"
+    text += "  \"distance_rejected_vertices\": " + (distanceRejectCount as string) + ",\n"
+    text += "  \"normal_rejected_vertices\": " + (normalRejectCount as string) + ",\n"
+    text += "  \"normal_flip_candidates\": " + (normalFlipCount as string) + ",\n"
+    text += "  \"collapsed_triangles\": " + (collapsedCount as string) + ",\n"
+    text += "  \"extreme_edge_samples\": " + (extremeEdgeCount as string) + ",\n"
+    text += "  \"average_edge_ratio\": " + (averageEdgeRatio as string) + ",\n"
+    text += "  \"effective_project_limit\": " + (effectiveLimit as string) + ",\n"
+    text += "  \"elapsed_ms\": " + (elapsedMs as string) + ",\n"
+    text += "  \"error\": \"" + (XxLHP_JsonEscape errorText) + "\"\n"
+    text += "}\n"
+    text
+)
+
+fn XxLHP_RunNativeProjection projectionMode offset projectLimit normalAngle lockBoundary preserveShape shapeWeight iterations hideOriginal:true =
+(
+    if not (XxLHP_IsGeometryNode XxLHP_HighNode) do
+    (
+        messageBox "请先设置高模对象。" title:"低模匹配高模"
+        return "缺少高模。"
+    )
+    if not (XxLHP_IsGeometryNode XxLHP_LowNode) do
+    (
+        messageBox "请先设置低模模板对象。" title:"低模匹配高模"
+        return "缺少低模。"
+    )
+    if XxLHP_HighNode == XxLHP_LowNode do
+    (
+        messageBox "高模和低模不能是同一个对象。" title:"低模匹配高模"
+        return "高模低模相同。"
+    )
+
+    local root = XxLHP_ProjectRoot()
+    local jobDir = root + "\\temp\\job_" + XxLHP_NowStamp()
+    XxLHP_EnsureDir jobDir
+    XxLHP_LastJobDir = jobDir
+    local paramsPath = jobDir + "\\job_params.json"
+    local reportPath = jobDir + "\\report.json"
+    XxLHP_WriteText paramsPath (XxLHP_BuildNativeParams projectionMode offset projectLimit normalAngle lockBoundary preserveShape shapeWeight iterations)
+
+    local startedAt = timestamp()
+    local lowOriginal = XxLHP_LowNode
+    local highOriginal = XxLHP_HighNode
+    local oldSelection = selection as array
+    local result = undefined
+    local lowMesh = undefined
+    local highMesh = undefined
+    local ops = undefined
+    local vertexCount = 0
+    local faceCount = 0
+    local matchedCount = 0
+    local movedCount = 0
+    local boundaryCount = 0
+    local noHitCount = 0
+    local distanceRejectCount = 0
+    local normalRejectCount = 0
+    local normalFlipCount = 0
+    local collapsedCount = 0
+    local extremeEdgeCount = 0
+    local averageEdgeRatio = 1.0
+    local effectiveLimit = 0.0
+    local resultName = ""
+    local errorText = ""
+    local succeeded = false
+
+    try
+    (
+        lowMesh = snapshotAsMesh lowOriginal
+        highMesh = snapshotAsMesh highOriginal
+        vertexCount = lowMesh.numverts
+        faceCount = lowMesh.numfaces
+        if vertexCount < 3 or faceCount < 1 do throw "低模没有可投射的有效网格。"
+
+        local originalPositions = XxLHP_GetWorldPositions lowMesh lowOriginal.transform
+        local vertexNormals = XxLHP_GetVertexNormals lowMesh originalPositions
+        local adjacency = XxLHP_BuildAdjacency lowMesh
+        local boundaryVertices = XxLHP_GetBoundaryVertices lowMesh
+        if lockBoundary do boundaryCount = boundaryVertices.numberSet
+        local projectedPositions = for position in originalPositions collect position
+        local movableVertices = #{}
+        local averageEdgeLength = XxLHP_GetAverageEdgeLength lowMesh originalPositions
+        effectiveLimit = if projectLimit > 0.0 then projectLimit else averageEdgeLength * 3.0
+        if effectiveLimit <= 0.0000001 do throw "无法根据低模边长计算安全投射距离。"
+
+        local intersector = MeshProjIntersect()
+        ops = intersector.rayMeshProjIntersectOps
+        ops.SetNode highOriginal
+        ops.Build()
+        -- Autodesk 要求 ClosestFace 前至少调用一次 IntersectRay；该结果不参与计算。
+        ops.IntersectRay originalPositions[1] [0,0,1] doubleSided:true
+
+        local cosLimit = cos (XxLHP_Clamp normalAngle 0.0 90.0)
+        for vertexIndex = 1 to vertexCount do
+        (
+            if lockBoundary and boundaryVertices[vertexIndex] then
+            (
+                -- 开放边界保持 Max 手动对齐位置，避免洞口被最近面吸塌。
+            )
+            else
+            (
+                local sourcePoint = originalPositions[vertexIndex]
+                local hit = XxLHP_FindProjectionHit ops sourcePoint vertexNormals[vertexIndex] projectionMode
+                if not hit[1] then
+                    noHitCount += 1
+                else if hit[3] > effectiveLimit then
+                    distanceRejectCount += 1
+                else
+                (
+                    local hitNormal = XxLHP_GetHitFaceNormal highMesh highOriginal.transform hit[4] sourcePoint hit[2]
+                    local normalAccepted = true
+                    if normalAngle < 90.0 and (length vertexNormals[vertexIndex]) > 0.0000001 and (length hitNormal) > 0.0000001 do
+                    (
+                        normalAccepted = (abs (dot vertexNormals[vertexIndex] hitNormal)) >= cosLimit
+                    )
+                    if not normalAccepted then
+                        normalRejectCount += 1
+                    else
+                    (
+                        projectedPositions[vertexIndex] = hit[2] + (hitNormal * offset)
+                        movableVertices[vertexIndex] = true
+                        matchedCount += 1
+                    )
+                )
+            )
+        )
+
+        if matchedCount == 0 do throw "没有顶点通过命中、距离和法线过滤，请检查对齐或放宽参数。"
+        local finalPositions = if preserveShape then
+            XxLHP_ApplyLaplacianShape originalPositions projectedPositions adjacency movableVertices shapeWeight iterations
+        else
+            projectedPositions
+
+        for vertexIndex = 1 to vertexCount where (distance originalPositions[vertexIndex] finalPositions[vertexIndex]) > 0.00001 do movedCount += 1
+        normalFlipCount = XxLHP_CountFlippedFaces lowMesh originalPositions finalPositions
+        local quality = XxLHP_GetQualityMetrics lowMesh originalPositions finalPositions
+        collapsedCount = quality[1]
+        extremeEdgeCount = quality[2]
+        local edgeSampleCount = quality[3]
+        averageEdgeRatio = quality[4]
+        local allowedExtremeEdges = (edgeSampleCount * 0.10) as integer
+        if allowedExtremeEdges < 10 do allowedExtremeEdges = 10
+        local allowedCollapsedFaces = (faceCount * 0.02) as integer
+        if allowedCollapsedFaces < 2 do allowedCollapsedFaces = 2
+        if extremeEdgeCount > allowedExtremeEdges or collapsedCount > allowedCollapsedFaces do
+        (
+            throw ("质量检查未通过：极端边样本 " + (extremeEdgeCount as string) + "/" + (edgeSampleCount as string) + "，塌陷三角 " + (collapsedCount as string) + "。请检查手动对齐或减小最大距离。")
+        )
+
+        result = copy lowOriginal
+        convertToPoly result
+        if (polyop.getNumVerts result) != vertexCount do throw "工作副本顶点数发生变化，已中止写入。"
+        local inverseTransform = inverse result.transform
+        for vertexIndex = 1 to vertexCount do polyop.setVert result vertexIndex (finalPositions[vertexIndex] * inverseTransform)
+        update result
+        resultName = uniqueName (lowOriginal.name + "_Projected")
+        result.name = resultName
+        if hideOriginal do lowOriginal.isHidden = true
+        select result
+        succeeded = true
+    )
+    catch
+    (
+        errorText = getCurrentException()
+    )
+
+    if ops != undefined do try(ops.Free())catch()
+    if lowMesh != undefined do try(free lowMesh)catch()
+    if highMesh != undefined do try(free highMesh)catch()
+
+    local elapsedMs = timestamp() - startedAt
+    if not succeeded then
+    (
+        if result != undefined and isValidNode result do try(delete result)catch()
+        try(select oldSelection)catch()
+        XxLHP_WriteText reportPath (XxLHP_BuildNativeReport false "" vertexCount faceCount matchedCount movedCount boundaryCount noHitCount distanceRejectCount normalRejectCount normalFlipCount collapsedCount extremeEdgeCount averageEdgeRatio effectiveLimit elapsedMs errorText)
+        if not XxLHP_SilentRun do messageBox ("Max 原生投射失败，原低模未修改。\n" + errorText + "\n任务目录: " + jobDir) title:"低模匹配高模"
+        return "原生投射失败：" + errorText
+    )
+
+    XxLHP_WriteText reportPath (XxLHP_BuildNativeReport true resultName vertexCount faceCount matchedCount movedCount boundaryCount noHitCount distanceRejectCount normalRejectCount normalFlipCount collapsedCount extremeEdgeCount averageEdgeRatio effectiveLimit elapsedMs "")
+    local summary = "Max 原生投射完成。\n"
+    summary += "结果: " + resultName + "\n"
+    summary += "匹配/移动: " + (matchedCount as string) + " / " + (movedCount as string) + "\n"
+    summary += "锁定边界: " + (boundaryCount as string) + "，法线翻转候选: " + (normalFlipCount as string) + "\n"
+    summary += "有效最大距离: " + (effectiveLimit as string) + "，平均边长比: " + (averageEdgeRatio as string) + "\n"
+    summary += "耗时: " + (elapsedMs as string) + " ms\n"
+    summary += "报告: " + reportPath
+    XxLHP_Log summary
+    summary
+)
+
 fn XxLHP_ShowDialog =
 (
     try(destroyDialog XxLHP_Rollout)catch()
 
-    rollout XxLHP_Rollout ("低模匹配高模 " + XxLHP_Version) width:430 height:430
+    rollout XxLHP_Rollout ("低模匹配高模 " + XxLHP_Version) width:450 height:520
     (
-        groupBox objectGroup "对象" pos:[10,10] width:410 height:92
-        label highLabel "高模: 未设置" pos:[22,34] width:285 height:18
-        button highButton "设置高模" pos:[320,30] width:86 height:24
-        label lowLabel "低模: 未设置" pos:[22,64] width:285 height:18
-        button lowButton "设置低模" pos:[320,60] width:86 height:24
+        groupBox objectGroup "对象" pos:[10,10] width:430 height:92
+        label highLabel "高模: 未设置" pos:[22,34] width:300 height:18
+        button highButton "设置高模" pos:[338,30] width:88 height:24
+        label lowLabel "低模: 未设置" pos:[22,64] width:300 height:18
+        button lowButton "设置低模" pos:[338,60] width:88 height:24
 
-        groupBox optionGroup "投射参数" pos:[10,112] width:410 height:128
-        editText blenderText "Blender" pos:[22,136] width:384 height:20
-        dropdownList modeDrop "方式" items:#("nearest", "positive_z", "negative_z") selection:1 pos:[22,166] width:160 height:40
-        spinner offsetSpin "偏移" range:[-1000,1000,0] type:#float fieldwidth:70 pos:[205,166] width:120
-        spinner limitSpin "投射距离" range:[0,100000,0] type:#float fieldwidth:70 pos:[205,194] width:120
-        label alignNote "请先在 Max 中手动对齐高模和低模；后台不再移动/缩放低模。" pos:[22,212] width:384 height:18
+        groupBox optionGroup "Max 原生投射参数" pos:[10,112] width:430 height:214
+        dropdownList modeDrop "方式" items:#("nearest", "normal_both", "positive_z", "negative_z") selection:2 pos:[22,136] width:170 height:42
+        spinner offsetSpin "表面偏移" range:[-1000,1000,0] type:#float fieldwidth:70 pos:[220,136] width:150
+        spinner limitSpin "最大距离" range:[0,100000,0] type:#float fieldwidth:70 pos:[220,166] width:150
+        spinner normalAngleSpin "法线夹角" range:[0,90,75] type:#float fieldwidth:70 pos:[220,196] width:150
+        checkbox boundaryCheck "锁定开放边界" checked:true pos:[24,208] width:150 height:18
+        checkbox shapeCheck "启用 Laplacian 保形" checked:true pos:[24,236] width:175 height:18
+        spinner shapeWeightSpin "保形强度" range:[0,1,0.65] type:#float scale:0.05 fieldwidth:65 pos:[220,230] width:145
+        spinner iterationSpin "迭代次数" range:[0,50,12] type:#integer fieldwidth:65 pos:[220,260] width:145
+        label alignNote "先在 Max 手动对齐；距离 0=自动 3 倍平均边长，90°=关闭法线过滤。" pos:[22,296] width:410 height:18
 
-        button runButton "执行投射并替换低模" pos:[20,252] width:390 height:34
-        button openJobButton "打开最近任务目录" pos:[20,294] width:185 height:28
-        button openReportButton "打开最近报告" pos:[225,294] width:185 height:28
-        editText statsText "" pos:[20,334] width:390 height:78 readOnly:true
+        button runButton "执行 Max 原生投射" pos:[20,338] width:410 height:34
+        button openJobButton "打开最近任务目录" pos:[20,382] width:195 height:28
+        button openReportButton "打开最近报告" pos:[235,382] width:195 height:28
+        editText statsText "" pos:[20,420] width:410 height:82 readOnly:true
 
         fn refreshLabels =
         (
@@ -389,8 +831,7 @@ fn XxLHP_ShowDialog =
 
         on XxLHP_Rollout open do
         (
-            blenderText.text = XxLHP_ReadConfig()
-            statsText.text = ("版本: " + XxLHP_Version + "\nMax 手动对齐模式 / auto_align=false。\n后台直接投射，不自动移动/缩放；导回恢复原低模 transform。")
+            statsText.text = ("版本: " + XxLHP_Version + "\n后端: Max MeshProjIntersect\n边界保护 + 法线/距离过滤 + Laplacian 保形；高模只读。")
             refreshLabels()
         )
 
@@ -406,7 +847,7 @@ fn XxLHP_ShowDialog =
 
         on runButton pressed do
         (
-            local summary = XxLHP_RunProjection blenderText.text modeDrop.selected offsetSpin.value limitSpin.value
+            local summary = XxLHP_RunNativeProjection modeDrop.selected offsetSpin.value limitSpin.value normalAngleSpin.value boundaryCheck.checked shapeCheck.checked shapeWeightSpin.value iterationSpin.value
             statsText.text = summary
         )
 
@@ -497,7 +938,7 @@ fn XxLHP_Install =
     try(fileIn runtimePath)catch()
     if not XxLHP_SilentInstall do
     (
-        messageBox ("低模匹配高模已安装并修复加载入口。\n版本: " + XxLHP_Version + "\n模式: Max 手动对齐 / auto_align=false\n现在可以直接从菜单重新打开。") title:"低模匹配高模"
+        messageBox ("低模匹配高模已安装并修复加载入口。\n版本: " + XxLHP_Version + "\n后端: Max 原生 MeshProjIntersect + Laplacian 保形\n现在可以直接从菜单重新打开。") title:"低模匹配高模"
     )
 )
 
