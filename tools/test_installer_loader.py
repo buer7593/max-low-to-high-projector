@@ -14,8 +14,8 @@ class InstallerLoaderTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.source = INSTALLER_PATH.read_text(encoding="utf-8")
 
-    def test_loader_repair_version_is_visible(self) -> None:
-        self.assertIn('XxLHP_Version = "1.1.1_loader_repair"', self.source)
+    def test_max_native_version_is_visible(self) -> None:
+        self.assertIn('XxLHP_Version = "1.2.0_max_native"', self.source)
 
     def test_macro_recovers_when_runtime_function_is_missing(self) -> None:
         macro = re.search(
