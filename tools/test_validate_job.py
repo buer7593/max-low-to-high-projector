@@ -26,7 +26,7 @@ class ValidateJobTests(unittest.TestCase):
             "low_model": str(self.low_model),
             "output_model": str(self.root / "low_projected.fbx"),
             "report_path": str(self.root / "report.json"),
-            "tool_version": "1.2.0_max_native",
+            "tool_version": "1.2.0_blender_backend",
             "projection_mode": "nearest",
             "offset": 0.0,
             "project_limit": 0.0,
@@ -51,6 +51,12 @@ class ValidateJobTests(unittest.TestCase):
         params_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
         with self.assertRaisesRegex(ValueError, "tool_version"):
+            validate_job(params_path)
+
+    def test_rejects_native_plugin_version(self) -> None:
+        params_path = self.write_params(tool_version="1.2.0_max_native")
+
+        with self.assertRaisesRegex(ValueError, "1.2.0_blender_backend"):
             validate_job(params_path)
 
 

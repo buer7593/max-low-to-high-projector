@@ -2,73 +2,90 @@
 
 ## 工具定位
 
-`Max低模匹配高模工具` 用于在 3ds Max 中选择已对齐的高模和低模模板，把低模顶点投射到高模表面。高模始终只读，低模保持原有顶点和面连接关系，成功后生成 `<低模名>_Projected` 副本。
+`Max低模匹配高模工具` 用于在 3ds Max 中选择已手动对齐的高模和低模模板，保持低模拓扑并把低模顶点匹配到高模表面。高模始终只读，成功后创建新的结果对象，原低模隐藏保留。
 
-当前正式版本为 `1.2.0_max_native`，主链路已经改为 Max 2022 原生 `MeshProjIntersect`，不再要求 Blender 作为后台运算器。
+项目当前同时提供两套可并存插件：Max 原生版和 Blender 后台版。两套插件拥有独立的版本号、全局变量、runtime、startup、工具栏宏、配置和结果后缀，安装 Blender 版不会覆盖现有原生版。
 
-## 当前状态
+## 两套入口
 
-- 正式后端：`max_native_meshprojintersect`。
-- 默认方式：沿低模顶点法线正反两个方向查找命中，选择较近结果。
-- 默认保护：锁定开放边界、法线夹角 `75°`、自动最大距离、Laplacian 保形 `0.65 / 12 次`。
-- 安装入口：`DragToMax_Install_LowToHighProjector.ms`。
-- Max 工具栏：分类 `XxTools`，命令 `低模匹配高模`。
-- 交接文档：`资料汇总/Max低模匹配高模工具_详细交接说明_20260721.md`。
-- 旧 Blender 脚本仍保留在 `scripts/project_low_to_high_blender.py`，仅用于历史结果对照和兼容排障，不由正式面板调用。
+| 版本 | 安装脚本 | 工具栏命令 | 结果后缀 | 运算后端 |
+| --- | --- | --- | --- | --- |
+| `1.2.0_max_native` | `DragToMax_Install_LowToHighProjector.ms` | `低模匹配高模` | `_Projected` | Max 2022 `MeshProjIntersect + Laplacian` |
+| `1.2.0_blender_backend` | `DragToMax_Install_LowToHighProjector_Blender.ms` | `低模匹配高模（Blender）` | `_Projected_Blender` | Blender 4.0 `Shrinkwrap` |
+
+两套命令都位于 Max 工具栏分类 `XxTools`。
 
 ## 安装方式
 
-1. 打开 3ds Max 2022。
-2. 将 `DragToMax_Install_LowToHighProjector.ms` 拖入 Max 视口，或通过 `Scripting > Run Script...` 运行。
-3. 在工具栏自定义中选择分类 `XxTools`，添加命令 `低模匹配高模`。
-4. 面板标题应显示 `低模匹配高模 1.2.0_max_native`。
+### Max 原生版
 
-安装器会同步部署 runtime、启动加载器和自恢复用户宏。即使启动加载器缺失，点击工具栏命令也会先尝试重新加载 runtime。
+1. 在 3ds Max 2022 中运行或拖入 `DragToMax_Install_LowToHighProjector.ms`。
+2. 在 `XxTools` 分类添加 `低模匹配高模`。
+3. 面板标题应显示 `低模匹配高模 1.2.0_max_native`。
 
-## 使用方式
+### Blender 后台版
 
-1. 在 Max 中手动把高模和低模对齐到相同位置、方向和尺度。
-2. 选择高模，点击 `设置高模`。
-3. 选择低模，点击 `设置低模`。
-4. 优先使用默认 `normal_both`；需要无方向最近面时再改为 `nearest`。
-5. 点击 `执行 Max 原生投射`。
-6. 查看面板摘要或 `temp/job_*/report.json` 的匹配数量和质量检查结果。
+1. 保留原生版，无需卸载或覆盖。
+2. 运行或拖入 `DragToMax_Install_LowToHighProjector_Blender.ms`。
+3. 在 `XxTools` 分类添加 `低模匹配高模（Blender）`。
+4. 面板标题应显示 `低模匹配高模 Blender 1.2.0_blender_backend`。
+5. 检查 Blender 路径；本机已验证默认路径 `T:\Program Files\Blender Foundation\Blender 4.0\blender.exe`。
 
-## 原生算法
+## 共存隔离
 
-1. `MeshProjIntersect` 为高模建立空间加速结构。
-2. 低模开放边界默认保持手动对齐位置，避免洞口被最近面吸塌。
-3. 每个内部顶点按投射方向查找高模命中，执行最大距离和双面法线夹角过滤。
-4. 命中点按高模三角面法线应用可选表面偏移。
-5. 使用低模原始差分坐标进行 Laplacian 迭代，在投射目标和原始局部形状之间求平衡。
-6. 写入结果前检查面积塌陷和极端边拉伸；超阈值直接失败，不创建坏结果。
+原生版安装到：
 
-这版实现的是可维护的 Laplacian 保形近似，不宣称是完整 ARAP。后续需要更强旋转不变性时，可以替换为 CGAL/libigl ARAP 求解器，但不影响当前 Max UI 和安全协议。
+```text
+scripts/XxLowToHighProjector/LowToHighProjectorRuntime.ms
+scripts/startup/LowToHighProjectorStartup.ms
+usermacros/XxTools-XxLowToHighProjector.mcr
+```
 
-## 参数说明
+Blender 版安装到：
 
-- `nearest`：无方向最近面，容易在薄壳或相邻表面间跨壳，谨慎使用。
-- `normal_both`：沿低模顶点法线正反方向查询并取较近命中，当前默认。
-- `positive_z / negative_z`：固定世界 Z 方向投射。
-- `最大距离 = 0`：自动采用低模平均三角边长的 3 倍；输入正数时使用用户值。
-- `法线夹角 = 90°`：关闭法线过滤；角度越小越严格。
-- `锁定开放边界`：开放边界点不参与投射。
-- `保形强度`：越高越接近原低模局部形状，越低越贴近投射命中。
-- `迭代次数`：Laplacian 迭代次数，低模较复杂时可适当增加。
+```text
+scripts/XxLowToHighProjectorBlender/LowToHighProjectorBlenderRuntime.ms
+scripts/startup/LowToHighProjectorBlenderStartup.ms
+usermacros/XxTools-XxLowToHighProjectorBlender.mcr
+```
 
-## 安全行为
+原生版使用 `XxLHP_*`，Blender 版使用 `XxLHPB_*`，两套窗口和对象状态不会互相覆盖。
 
-- 高模不修改，不添加修改器。
-- 计算阶段不修改原低模；成功后才创建结果副本并隐藏原低模。
-- 无命中、距离超限或法线不兼容的顶点保持原位。
-- 没有任何点通过过滤时直接失败。
-- 极端边样本超过 10% 或塌陷三角超过 2% 时直接失败。
-- 失败会删除未完成副本、恢复原选择并写入报告。
-- `temp/`、本机 Autodesk runtime 和 Disney 工程内容不进入仓库。
+## 通用使用流程
 
-## 任务报告
+1. 在 Max 中手动对齐高模和低模的位置、方向和尺度。
+2. 选择高模并点击 `设置高模`。
+3. 选择低模并点击 `设置低模`。
+4. 根据模型情况选择原生版或 Blender 版执行。
+5. 查看面板摘要及 `temp/job_*/report.json`。
 
-每次执行生成：
+两套协议都保持 `auto_align=false`，不会在后台自动移动、缩放或旋转低模。
+
+## Max 原生版
+
+- 默认使用低模顶点法线双向命中。
+- 默认锁定开放边界。
+- 提供法线夹角、最大距离和表面偏移过滤。
+- `最大距离=0` 时自动使用低模平均三角边长的 3 倍。
+- 使用 Laplacian 差分坐标保形，默认强度 `0.65`、迭代 `12` 次。
+- 写入前检查面积塌陷和极端边拉伸，不通过时保留原低模并拒绝结果。
+
+当前实现是 Laplacian 保形近似，不是完整 ARAP。
+
+## Blender 后台版
+
+- Max 导出 `high_input.fbx` 和 `low_input.fbx`。
+- Blender 4.0 后台运行 `scripts/project_low_to_high_blender.py`。
+- 支持 `nearest`、`positive_z`、`negative_z`。
+- Blender 使用 Max 手动对齐结果，不执行自动对齐。
+- 成功后导回 `_Projected_Blender`，恢复原低模 transform，并尽量继承材质和图层。
+- 失败时不隐藏或替换原低模，并保留 FBX、日志和报告用于排查。
+
+Blender 后台只接受 `tool_version=1.2.0_blender_backend` 和 `auto_align=false`，可阻止原生版或旧窗口误发任务。
+
+## 任务目录
+
+原生版生成：
 
 ```text
 temp/job_yyyyMMdd_HHmmss/
@@ -76,21 +93,44 @@ temp/job_yyyyMMdd_HHmmss/
   report.json
 ```
 
-报告包含版本、后端、匹配/拒绝点数、开放边界数、有效投射距离、平均边长比、面积塌陷、极端边样本、法线翻转候选和错误信息。
+Blender 版生成：
 
-## 验证
+```text
+temp/job_yyyyMMdd_HHmmss/
+  high_input.fbx
+  low_input.fbx
+  job_params.json
+  low_projected.fbx
+  report.json
+  blender_stdout.txt
+```
 
-- Python 回归测试：9 项通过。
-- Max 2022 热加载：`1.2.0_max_native / auto_limit_quality_v1` 通过。
-- 项目源码与本机 runtime SHA256 一致。
-- 当前场景真实模型安全基准：低模 1228 顶点、1938 三角面、514 个开放边界点；剩余 714 点全部超过自动安全距离 `23.5149`，工具正确拒绝任务且未修改原低模。
+## 安全行为
 
-该基准证明失败保护有效，但因为当前测试对象没有达到安全投射距离，尚不能用于比较 Max Conform、Blender Shrinkwrap 与本算法的最终视觉质量。正式效果对比需要一组已确认对应且完成手动对齐的高低模。
+- 高模不修改。
+- 原低模在成功前不修改，失败时保持原状。
+- 不自动重拓扑，不改变低模顶点和面连接数量。
+- `temp/`、本机 Autodesk runtime 和 Disney 工程内容不进入仓库。
+- 两套插件可同时安装和打开，不共享安装文件或工具栏宏。
+
+## 验证状态
+
+- Max 2022 同时返回 `native=1.2.0_max_native`、`blender=1.2.0_blender_backend`。
+- 两套 `ShowDialog` 函数同时存在，Blender 面板已实机打开。
+- 两套 runtime、startup、用户宏均存在且路径独立。
+- 两套项目源码与各自本机 runtime SHA256 一致。
+- Blender 可执行文件为 `4.0.2`。
+- Max 原生版已完成安全失败基准。
+- Blender 版本次完成安装、加载和协议测试，尚未使用已确认对齐的真实模型执行完整 FBX 往返投射。
 
 ## 限制
 
 - 不自动生成低模或重拓扑。
-- 当前“边界锁定”是保护低模开放边界，不是自动识别高低模对应边界并做弧长匹配。
-- 当前是 Laplacian 保形近似，不是完整 ARAP。
-- 低模点数不足时只能贴合大形，不能还原高模细节。
-- Blender 兼容脚本不属于正式执行通道。
+- 原生版的边界功能是锁定低模开放边界，不是高低模对应边界弧长匹配。
+- 原生版不是完整 ARAP。
+- Blender 版依赖有效 Blender 路径、FBX 导入导出插件和项目后台脚本。
+- 低模点数不足时，两套方案都只能贴合大形，不能生成不存在的细节。
+
+## 交接文档
+
+`资料汇总/Max低模匹配高模工具_详细交接说明_20260721.md`
