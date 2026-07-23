@@ -17,9 +17,9 @@ class InstallerLoaderTests(unittest.TestCase):
     def test_max_native_version_is_visible(self) -> None:
         self.assertIn('XxLHP_Version = "1.2.0_max_native"', self.source)
 
-    def test_macro_recovers_when_runtime_function_is_missing(self) -> None:
+    def test_native_macro_recovers_when_runtime_function_is_missing(self) -> None:
         macro = re.search(
-            r"macroScript XxLowToHighProjector(?P<body>.*?)fn XxLHP_Install",
+            r"macroScript XxLowToHighProjectorNative(?P<body>.*?)fn XxLHP_Install",
             self.source,
             flags=re.DOTALL,
         )
@@ -31,9 +31,13 @@ class InstallerLoaderTests(unittest.TestCase):
 
     def test_installer_writes_startup_and_self_healing_macro(self) -> None:
         self.assertIn("LowToHighProjectorStartup.ms", self.source)
-        self.assertIn("XxTools-XxLowToHighProjector.mcr", self.source)
+        self.assertIn("XxTools-XxLowToHighProjectorNative.mcr", self.source)
+        self.assertIn('toolTip:"低模匹配高模（Max原生）"', self.source)
         self.assertIn("XxLHP_WriteTextUtf8Bom runtimePath sourceText", self.source)
         self.assertIn("XxLHP_WriteTextUtf8Bom userMacroPath userMacro", self.source)
+
+    def test_native_installer_does_not_claim_default_macro(self) -> None:
+        self.assertNotRegex(self.source, r"macroScript XxLowToHighProjector\s")
 
 
 if __name__ == "__main__":

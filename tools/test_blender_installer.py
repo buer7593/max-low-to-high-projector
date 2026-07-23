@@ -17,16 +17,26 @@ class BlenderInstallerTests(unittest.TestCase):
         self.assertTrue(INSTALLER_PATH.read_bytes().startswith(b"\xef\xbb\xbf"))
         self.assertFalse(self.source.lstrip("\ufeff").startswith("Exit code:"))
         self.assertIn('XxLHPB_Version = "1.2.0_blender_backend"', self.source)
+        self.assertIn("macroScript XxLowToHighProjector", self.source)
+        self.assertIn('toolTip:"低模匹配高模"', self.source)
         self.assertIn("macroScript XxLowToHighProjectorBlender", self.source)
-        self.assertIn('toolTip:"低模匹配高模（Blender）"', self.source)
+        self.assertIn('toolTip:"低模匹配高模（Blender备用入口）"', self.source)
         self.assertIn("XxLowToHighProjectorBlender", self.source)
         self.assertNotIn("global XxLHP_ShowDialog", self.source)
 
     def test_runtime_and_startup_do_not_overwrite_native_plugin(self) -> None:
         self.assertIn("LowToHighProjectorBlenderRuntime.ms", self.source)
         self.assertIn("LowToHighProjectorBlenderStartup.ms", self.source)
+        self.assertIn("XxTools-XxLowToHighProjector.mcr", self.source)
         self.assertIn("XxTools-XxLowToHighProjectorBlender.mcr", self.source)
         self.assertNotIn('installDir + "\\LowToHighProjectorRuntime.ms"', self.source)
+
+    def test_default_macro_routes_to_blender_runtime(self) -> None:
+        default_macro = self.source.split(
+            "macroScript XxLowToHighProjector\n", 1
+        )[1].split("macroScript XxLowToHighProjectorBlender\n", 1)[0]
+        self.assertIn("XxLHPB_ShowDialog", default_macro)
+        self.assertIn("LowToHighProjectorBlenderRuntime.ms", default_macro)
 
     def test_blender_variant_uses_separate_result_name(self) -> None:
         self.assertIn('lowName + "_Projected_Blender"', self.source)
