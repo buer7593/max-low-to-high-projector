@@ -4,7 +4,7 @@ Max Low To High Projector - native 3ds Max projection backend.
 Usage:
 1. In 3ds Max: Scripting > Run Script... > choose this file.
 2. Or drag this file into 3ds Max.
-3. Add toolbar button from category: XxTools, command: 低模匹配高模.
+3. Add toolbar button from category: XxTools, command: 低模匹配高模（Max原生）.
 
 High model is read-only. A copy of the low model is projected with
 MeshProjIntersect, shape-preserved with Laplacian iterations, and the original
@@ -870,10 +870,10 @@ fn XxLHP_ShowDialog =
     createDialog XxLHP_Rollout
 )
 
-macroScript XxLowToHighProjector
+macroScript XxLowToHighProjectorNative
 category:"XxTools"
-toolTip:"低模匹配高模"
-buttonText:"低模匹配高模"
+toolTip:"低模匹配高模（Max原生）"
+buttonText:"低模匹配高模（Max原生）"
 (
     global XxLHP_ShowDialog
 
@@ -902,7 +902,7 @@ fn XxLHP_Install =
 
     local runtimePath = installDir + "\\LowToHighProjectorRuntime.ms"
     local startupPath = startupDir + "\\LowToHighProjectorStartup.ms"
-    local userMacroPath = getDir #userMacros + "\\XxTools-XxLowToHighProjector.mcr"
+    local userMacroPath = getDir #userMacros + "\\XxTools-XxLowToHighProjectorNative.mcr"
 
     local sourceText = XxLHP_ReadText sourcePath
     if sourceText != undefined do XxLHP_WriteTextUtf8Bom runtimePath sourceText
@@ -913,10 +913,10 @@ fn XxLHP_Install =
     XxLHP_WriteText startupPath startup
 
     local userMacro = ""
-    userMacro += "macroScript XxLowToHighProjector\n"
+    userMacro += "macroScript XxLowToHighProjectorNative\n"
     userMacro += "category:\"XxTools\"\n"
-    userMacro += "toolTip:\"低模匹配高模\"\n"
-    userMacro += "buttonText:\"低模匹配高模\"\n"
+    userMacro += "toolTip:\"低模匹配高模（Max原生）\"\n"
+    userMacro += "buttonText:\"低模匹配高模（Max原生）\"\n"
     userMacro += "(\n"
     userMacro += "    global XxLHP_ShowDialog\n"
     userMacro += "    on execute do\n"
@@ -938,7 +938,7 @@ fn XxLHP_Install =
     try(fileIn runtimePath)catch()
     if not XxLHP_SilentInstall do
     (
-        messageBox ("低模匹配高模已安装并修复加载入口。\n版本: " + XxLHP_Version + "\n后端: Max 原生 MeshProjIntersect + Laplacian 保形\n现在可以直接从菜单重新打开。") title:"低模匹配高模"
+        messageBox ("低模匹配高模 Max 原生版已安装。\n版本: " + XxLHP_Version + "\n后端: Max 原生 MeshProjIntersect + Laplacian 保形\n入口: XxTools > 低模匹配高模（Max原生）") title:"低模匹配高模"
     )
 )
 
