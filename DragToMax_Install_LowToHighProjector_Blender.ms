@@ -36,7 +36,7 @@ fn XxLHPB_Log msg =
 
 fn XxLHPB_ProjectRoot =
 (
-    @"G:\Wrok\提效工具目录\Max低模匹配高模工具"
+    @"G:\Wrok\提效工具目录\小风工具箱\Max\Max低模匹配高模工具"
 )
 
 fn XxLHPB_InstallDir =
