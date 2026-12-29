@@ -25,6 +25,7 @@ class MaxNativeSourceTests(unittest.TestCase):
         self.assertRegex(body, r"\blocal\s+summary\s*=\s*XxLHP_RunNativeProjection\s+modeDrop\.selected\b")
         self.assertNotIn("XxLHP_RunLegacyBlenderProjection", body)
         self.assertNotIn("blenderText", body)
+        self.assertNotRegex(self.source, r'(?i)\bedittext\s+(?:blenderText\b|\w+\s+"[^"]*blender)')
 
     def test_meshprojintersect_is_primed_before_closest_face(self) -> None:
         native = self.source.index("fn XxLHP_RunNativeProjection")
