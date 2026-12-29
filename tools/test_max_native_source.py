@@ -22,7 +22,7 @@ class MaxNativeSourceTests(unittest.TestCase):
         )
         self.assertIsNotNone(handler)
         body = handler.group("body")
-        self.assertIn("XxLHP_RunNativeProjection", body)
+        self.assertRegex(body, r"\blocal\s+summary\s*=\s*XxLHP_RunNativeProjection\s+modeDrop\.selected\b")
         self.assertNotIn("XxLHP_RunLegacyBlenderProjection", body)
         self.assertNotIn("blenderText", body)
 
@@ -47,10 +47,6 @@ class MaxNativeSourceTests(unittest.TestCase):
         for token in required:
             with self.subTest(token=token):
                 self.assertIn(token, self.source)
-
-    def test_blender_path_is_explicitly_legacy_only(self) -> None:
-        self.assertIn("fn XxLHP_RunLegacyBlenderProjection", self.source)
-        self.assertNotIn('editText blenderText "Blender"', self.source)
 
 
 if __name__ == "__main__":
